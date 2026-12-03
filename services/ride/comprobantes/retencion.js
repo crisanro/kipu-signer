@@ -2,7 +2,7 @@
 'use strict';
 const PDFDocument = require('pdfkit');
 const { PassThrough } = require('stream');
-const { toArray, fmtNum, DOCS_SUSTENTO } = require('../helpers');
+const { toArray, fmtNum, DOCS_SUSTENTO, ticketConAltoExacto } = require('../helpers');
 
 // ── Catálogos ATS para el RIDE ───────────────────────────────────────────────
 const TIPOS_RETENCION = {
@@ -28,11 +28,25 @@ async function renderRetencion(comprobante, emisor, estadoFactura, fechaAuth, fo
         retenciones = toArray(comprobante.impuestos?.impuesto);
     }
 
-    const docOpts = _getPdfOpts(formato);
-    const doc     = new PDFDocument(docOpts);
-    const stream  = new PassThrough();
+    // Ticket: con el alto justo (antes iba en una página fija de 2000 pt, ~70 cm)
+    const dims = formato.T80 || formato.T58;
+    if (dims) {
+        return ticketConAltoExacto(dims, doc => _dibujar(doc, formato, comprobante, emisor, estadoFactura, fechaAuth,
+                                                       infoTrib, infoRet, infoAdc, esV2, docSustento, retenciones),
+                                   dims.margin);
+    }
+    const doc    = new PDFDocument({ size: 'A4', margin: 30 });
+    const stream = new PassThrough();
     doc.pipe(stream);
+    await _dibujar(doc, formato, comprobante, emisor, estadoFactura, fechaAuth,
+                   infoTrib, infoRet, infoAdc, esV2, docSustento, retenciones);
+    doc.end();
+    return stream;
+}
 
+// Dibuja la retención completa y devuelve el Y final
+async function _dibujar(doc, formato, comprobante, emisor, estadoFactura, fechaAuth,
+                        infoTrib, infoRet, infoAdc, esV2, docSustento, retenciones) {
     // 1. Cabecera
     let y = await formato.dibujarCabecera(
         doc, infoTrib,
@@ -79,12 +93,7 @@ async function renderRetencion(comprobante, emisor, estadoFactura, fechaAuth, fo
     const yPostInfo = formato.dibujarInfoAdicional(doc, infoAdc, yPie);
     _dibujarTotalRetencion(doc, totalRet, yPostInfo, formato);
 
-    if (formato.dibujarPieFinal) {
-        formato.dibujarPieFinal(doc, yPostInfo + 30);
-    }
-
-    doc.end();
-    return stream;
+    return formato.dibujarPieFinal(doc, yPostInfo + 30);
 }
 
 // ── Bloque datos documento sustento (v2.0.0) ─────────────────────────────────
@@ -312,15 +321,6 @@ function _dibujarTotalRetencion(doc, totalRet, yPie, formato) {
         x + ancho * 0.7, yTot,
         { width: ancho * 0.3, align: 'right' }
     );
-}
-
-function _getPdfOpts(formato) {
-    const dims = formato.A4 || formato.T80 || formato.T58;
-    if (!dims) return { size: 'A4', margin: 30 };
-    if (formato.T80 || formato.T58) {
-        return { size: [dims.pageWidth, 2000], margin: dims.margin, autoFirstPage: true };
-    }
-    return { size: 'A4', margin: 30 };
 }
 
 function _yPie(formato, yActual) {

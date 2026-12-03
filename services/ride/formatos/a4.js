@@ -28,7 +28,6 @@ const {
 const A4 = {
     margin:       30,
     pageWidth:    535,
-    pageHeight:   792,
 
     // Columnas cabecera
     leftColW:     220,
