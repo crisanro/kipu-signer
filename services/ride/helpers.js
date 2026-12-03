@@ -5,6 +5,9 @@
 
 'use strict';
 
+const PDFDocument = require('pdfkit');
+const { PassThrough } = require('stream');
+
 // ── Formato numérico ───────────────────────────────────────────────────────────
 // Siempre 2 decimales, maneja null/undefined/string
 const fmtNum = (v, decimals = 2) => parseFloat(v || 0).toFixed(decimals);
@@ -230,7 +233,82 @@ function altoDelLogo(doc, logo, anchoMax, altoMax) {
     }
 }
 
+// ── Dibujo común de factura, liquidación, nota de crédito y nota de débito ─────
+// Cada comprobante pasa sus partes (título, su bloque info*, comprador o
+// proveedor, filas extra, cuerpo, totales y pagos) y esto las dibuja:
+//   ticket → dos pasadas (medir el alto y dibujar con ese alto exacto);
+//   A4     → pie a dos columnas (izq: info adicional + pagos | der: totales).
+// p.pagos = null: el comprobante no lleva formas de pago (nota de crédito).
+async function renderComprobante(formato, p) {
+    return (formato.T80 || formato.T58) ? _renderTicket(formato, p) : _renderA4(formato, p);
+}
+
+function _datosCabecera(info) {
+    return {
+        dirEstablecimiento:    info.dirEstablecimiento,
+        obligadoContabilidad:  info.obligadoContabilidad,
+        contribuyenteEspecial: info.contribuyenteEspecial,
+    };
+}
+
+/**
+ * Ticket con el alto justo: `dibujar(doc)` dibuja todo y devuelve el Y final.
+ * Primera pasada en un documento desechable para medir; segunda, con ese alto
+ * (+ 20 de margen inferior). También la usa la retención.
+ */
+async function ticketConAltoExacto(dims, dibujar, margin = 0) {
+    const docMed = new PDFDocument({ size: [dims.pageWidth, 9999], margin, autoFirstPage: true });
+    docMed.pipe(new PassThrough());
+    const yFinal = await dibujar(docMed);
+    docMed.end();
+
+    const doc    = new PDFDocument({ size: [dims.pageWidth, Math.ceil(yFinal) + 20], margin, autoFirstPage: true });
+    const stream = new PassThrough();
+    doc.pipe(stream);
+    await dibujar(doc);
+    doc.end();
+    return stream;
+}
+
+function _renderTicket(formato, p) {
+    return ticketConAltoExacto(formato.T80 || formato.T58, doc => _dibujarTicket(doc, formato, p));
+}
+
+async function _dibujarTicket(doc, formato, p) {
+    let y = await formato.dibujarCabecera(doc, p.infoTrib, p.titulo, _datosCabecera(p.info), p.estadoFactura, p.fechaAuth, p.emisor);
+    // En el ticket no va la dirección del comprador, para ahorrar espacio
+    y = formato.dibujarDatosComprador(doc, { ...p.persona, direccion: null }, p.extraFilas, y);
+    y = p.cuerpo(doc, y);
+    y = formato.dibujarTotales(doc, p.impuestos, p.resumen, p.labelTotal, y);
+    if (p.pagos) y = formato.dibujarFormasPago(doc, p.pagos, y);
+    y = formato.dibujarInfoAdicional(doc, p.infoAdc, y);
+    return formato.dibujarPieFinal(doc, y);
+}
+
+async function _renderA4(formato, p) {
+    const doc    = new PDFDocument({ size: 'A4', margin: 30 });
+    const stream = new PassThrough();
+    doc.pipe(stream);
+
+    let y = await formato.dibujarCabecera(doc, p.infoTrib, p.titulo, _datosCabecera(p.info), p.estadoFactura, p.fechaAuth, p.emisor);
+    y = formato.dibujarDatosComprador(doc, { ...p.persona, direccion: p.direccionA4 || null }, p.extraFilas, y);
+    y = p.cuerpo(doc, y);
+
+    const yPie   = y + 15;
+    const yIzq   = formato.dibujarInfoAdicional(doc, p.infoAdc, yPie);
+    const yPagos = p.pagos ? formato.dibujarFormasPago(doc, p.pagos, yIzq) : yIzq;
+    const yTotal = formato.dibujarTotales(doc, p.impuestos, p.resumen, p.labelTotal, yPie);
+
+    // Pie final (en A4 solo el plan gratis lleva la marca de Kipu)
+    formato.dibujarPieFinal(doc, Math.max(yPie, yPagos || 0, yTotal || 0));
+
+    doc.end();
+    return stream;
+}
+
 module.exports = {
+    renderComprobante,
+    ticketConAltoExacto,
     logoDelEmisor,
     dibujarLogo,
     altoDelLogo,
