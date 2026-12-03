@@ -42,23 +42,6 @@ const FORMAS_PAGO = {
     "21": "Endoso de títulos",
 };
 
-// ── Tipos de identificación ────────────────────────────────────────────────────
-const TIPOS_ID = {
-    "04": "RUC",
-    "05": "Cédula",
-    "06": "Pasaporte",
-    "07": "Consumidor Final",
-    "08": "Identificación del Exterior",
-};
-
-// ── Tipos de impuesto ──────────────────────────────────────────────────────────
-// código 2 = IVA, código 3 = ICE, código 5 = IRBPNR
-const TIPOS_IMPUESTO = {
-    "2": "IVA",
-    "3": "ICE",
-    "5": "IRBPNR",
-};
-
 // ── Documentos de sustento ─────────────────────────────────────────────────────
 const DOCS_SUSTENTO = {
     "01": "Factura",
@@ -256,8 +239,6 @@ module.exports = {
     toArray,
     TIPOS_COMPROBANTE,
     FORMAS_PAGO,
-    TIPOS_ID,
-    TIPOS_IMPUESTO,
     DOCS_SUSTENTO,
     detectarTipo,
     calcularImpuestos,

@@ -21,8 +21,6 @@ async function renderNotaDebito(comprobante, emisor, estadoFactura, fechaAuth, f
         totalDescuento:    0,
         importeTotal:      totalND,
         propina:           0,
-        noObjetoIVA:       0,
-        exentoIVA:         0,
     };
 
     const extraFilas = [

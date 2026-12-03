@@ -2,7 +2,7 @@
 'use strict';
 const PDFDocument = require('pdfkit');
 const { PassThrough } = require('stream');
-const { toArray, calcularImpuestos } = require('../helpers');
+const { toArray } = require('../helpers');
 
 async function renderLiquidacionCompra(comprobante, emisor, estadoFactura, fechaAuth, formato) {
     const infoTrib  = comprobante.infoTributaria;
@@ -12,14 +12,11 @@ async function renderLiquidacionCompra(comprobante, emisor, estadoFactura, fecha
     const impuestos = toArray(infoLiq.totalConImpuestos?.totalImpuesto);
     const infoAdc   = toArray(comprobante.infoAdicional?.campoAdicional);
 
-    const impCalc = calcularImpuestos(impuestos);
     const resumen = {
         totalSinImpuestos: parseFloat(infoLiq.totalSinImpuestos || 0),
         totalDescuento:    parseFloat(infoLiq.totalDescuento    || 0),
         importeTotal:      parseFloat(infoLiq.importeTotal      || 0),
         propina:           0,
-        noObjetoIVA:       impCalc.noObjetoIVA || 0,
-        exentoIVA:         impCalc.exentoIVA   || 0,
     };
 
     const esTermica = !!(formato.T80 || formato.T58);

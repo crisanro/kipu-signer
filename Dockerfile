@@ -2,11 +2,7 @@
 # (Node 20 dejó de recibirlos en abril de 2026)
 FROM node:24-slim
 
-# Instalamos dependencias del sistema necesarias para fuentes (PDFKit/Canvas)
-RUN apt-get update && apt-get install -y \
-    fonts-liberation \
-    fontconfig \
-    && rm -rf /var/lib/apt/lists/*
+# Sin paquetes del sistema: pdfkit trae Helvetica (no hay fuentes propias ni canvas)
 
 # Crear directorio de trabajo
 WORKDIR /app

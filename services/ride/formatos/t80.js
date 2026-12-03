@@ -27,12 +27,10 @@ const T80 = {
     pageWidth:   204,   // ~72mm a 72dpi
     fontSmall:   6,
     fontNormal:  7,
-    fontMedium:  8,
     fontLarge:   9,
     fontTitle:   10,
     rowH:        12,
     lineGap:     2,
-    colorGris:   '#eeeeee',
     separador:   '------------------------------------------------',
     logoAltoMax: 50,
 };

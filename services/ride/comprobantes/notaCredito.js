@@ -20,8 +20,6 @@ async function renderNotaCredito(comprobante, emisor, estadoFactura, fechaAuth, 
         totalDescuento:    0,
         importeTotal:      infoNC.valorModificacion,
         propina:           0,
-        noObjetoIVA:       0,
-        exentoIVA:         0,
     };
 
     const extraFilas = [

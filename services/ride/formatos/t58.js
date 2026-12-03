@@ -27,7 +27,6 @@ const T58 = {
     pageWidth:   164,   // ~48mm a 72dpi
     fontSmall:   5,
     fontNormal:  6,
-    fontMedium:  7,
     fontLarge:   8,
     fontTitle:   9,
     rowH:        10,

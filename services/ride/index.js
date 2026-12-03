@@ -11,7 +11,6 @@
 'use strict';
 
 const { XMLParser }    = require('fast-xml-parser');
-const { PassThrough }  = require('stream');
 const { detectarTipo } = require('./helpers');
 
 // ── Formatos disponibles ───────────────────────────────────────────────────────

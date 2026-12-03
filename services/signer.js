@@ -3,8 +3,6 @@ const { SignedXml } = require('xml-crypto');
 const crypto = require('crypto');
 const forge = require('node-forge');
 
-const DEBUG_SIGNER = process.env.DEBUG_SIGNER === 'true';
-
 // ── Tope de iteraciones al abrir un .p12 ─────────────────────────────────────
 // El .p12 dice cuántas veces repetir la derivación de su llave (MAC, partes
 // cifradas, llave privada) y forge no pone tope. Un archivo armado con miles de
@@ -176,16 +174,6 @@ function validarP12(p12Buffer, password, rucEmisor) {
     try {
         const p12 = leerP12(p12Buffer, password);
         const { cert } = _seleccionarCertDeFirma(p12);
-
-        // ── DEBUG TEMPORAL ──────────────────────────────
-        //console.log("=== DEBUG CERT ===");
-        //console.log("Subject attrs:", JSON.stringify(cert.subject.attributes, null, 2));
-        //console.log("Extensions:", JSON.stringify(cert.extensions.map(e => ({
-        //    id: e.id,
-        //    name: e.name,
-        //    value: e.value?.toString('hex') || e.value
-        //})), null, 2));
-        // ────────────────────────────────────────────────
 
         let rucDetectado = '';
         const OIDS_RUC = [
