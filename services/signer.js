@@ -9,17 +9,19 @@ const forge = require('node-forge');
 // El .p12 dice cuántas veces repetir la derivación de su llave (MAC, partes
 // cifradas, llave privada) y forge no pone tope. Un archivo armado con miles de
 // millones dejaba el firmador ocupado horas, sin firmar ni hacer PDFs para nadie.
-// Las firmas reales usan ~2.000 a 10.000 por derivación (unas pocas por archivo).
+// Las firmas reales usan ~2.000 a 10.000 por derivación (unas pocas por archivo),
+// pero las creadas con Java 8 u 11 usan 50.000 y 100.000 y suman 300.000 o más:
+// el tope no se puede bajar sin rechazarlas. Lo que se cuida es el costo de cada una.
 // El tope va en las funciones de derivación, no en una revisión previa del
 // archivo: así también cubre las llaves que vienen dentro de una parte cifrada.
 const MAX_ITERACIONES_P12 = parseInt(process.env.P12_MAX_ITERACIONES || '500000', 10);
 const MENSAJE_ITERACIONES = 'La firma electrónica tiene una protección fuera de lo normal y no se puede usar. Descárgala de nuevo de tu proveedor de firma.';
 let iteracionesRestantes = null;   // solo mientras leerP12 abre un archivo
 
-function _conTope(derivar, posIteraciones) {
+function _conTope(derivar, posIteraciones, peso = () => 1) {
     return function (...args) {
         if (iteracionesRestantes !== null) {
-            const iteraciones = Number(args[posIteraciones]);
+            const iteraciones = Number(args[posIteraciones]) * peso(args);
             if (!(iteraciones >= 1 && iteraciones <= iteracionesRestantes)) {
                 const error = new Error(MENSAJE_ITERACIONES);
                 error.code = 'P12_ITERACIONES';
@@ -30,9 +32,16 @@ function _conTope(derivar, posIteraciones) {
         return derivar.apply(this, args);
     };
 }
-forge.pkcs12.generateKey        = _conTope(forge.pkcs12.generateKey, 3);         // MAC
+// SHA-384 y SHA-512 cuestan en forge unas 4 veces más que SHA-1: gastan 4 veces el tope
+const _pesoMac = args => (args[5] && args[5].digestLength > 32 ? 4 : 1);
+// forge le pasa el hash como objeto y eso lo obliga a derivar en JavaScript; con el
+// nombre usa el de Node: el mismo resultado, mucho más rápido.
+const _pbkdf2 = forge.pkcs5.pbkdf2;
+const _pbkdf2Nativo = (clave, sal, iteraciones, largo, md) =>
+    _pbkdf2(clave, sal, iteraciones, largo, (md && md.algorithm) || md);
+forge.pkcs12.generateKey        = _conTope(forge.pkcs12.generateKey, 3, _pesoMac);  // MAC
 forge.pki.pbe.generatePkcs12Key = _conTope(forge.pki.pbe.generatePkcs12Key, 3);  // cifrado PKCS#12
-forge.pkcs5.pbkdf2              = _conTope(forge.pkcs5.pbkdf2, 2);               // cifrado PBES2
+forge.pkcs5.pbkdf2              = _conTope(_pbkdf2Nativo, 2);                    // cifrado PBES2
 
 // Abre el .p12 (sincrónico: nadie más usa el contador mientras tanto).
 function leerP12(p12Buffer, password) {
@@ -98,11 +107,14 @@ const _aX509 = cert => new crypto.X509Certificate(
 
 // Directo por una entidad de la lista, o por una autoridad nueva de esa entidad que
 // venga dentro del .p12 (las entidades renuevan sus autoridades cada cierto tiempo).
+// Se miran pocas: un archivo lleno de certificados obligaba a miles de comprobaciones.
+const MAX_INTERMEDIAS = 5;
 function _emitidoPorEntidad(cert, p12, entidades) {
     const x509 = _aX509(cert);
     if (_firmadoPor(x509, entidades)) return true;
     const bags = p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] || [];
-    const intermedias = bags.filter(b => b.cert && b.cert !== cert).map(b => _aX509(b.cert));
+    const intermedias = bags.filter(b => b.cert && b.cert !== cert && cert.isIssuer(b.cert))
+        .slice(0, MAX_INTERMEDIAS).map(b => _aX509(b.cert));
     return _firmadoPor(x509, intermedias.filter(i => i.ca && _firmadoPor(i, entidades)));
 }
 

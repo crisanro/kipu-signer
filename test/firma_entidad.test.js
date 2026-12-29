@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const forge = require('node-forge');
+const pbkdf2DeForge = forge.pkcs5.pbkdf2;   // antes de que signer.js lo cambie
 const { validarP12 } = require('../services/signer');
 
 const RUC = '1790012345001';
@@ -86,6 +87,47 @@ test('acepta una autoridad nueva de la entidad que viene en el .p12', () => {
 test('una firma normal no sirve para emitir otras', () => {
     const falsa = certificado({ nombre: 'Falsa', ruc: RUC, emisor: buena });
     assert.match(validar(p12(falsa, falsa, buena)).mensaje, /entidad autorizada/);
+});
+
+// ── Archivos hechos para ocupar el firmador ──────────────────────────────────
+test('acepta las firmas creadas con Java 8 u 11 (50.000 repeticiones)', () => {
+    for (const algorithm of ['3des', 'aes256']) {
+        const archivo = Buffer.from(forge.asn1.toDer(forge.pkcs12.toPkcs12Asn1(
+            buena.par.privada, [buena.cert], 'x', { algorithm, count: 50000 })).getBytes(), 'binary');
+        assert.equal(validar(archivo).ok, true, algorithm);
+    }
+});
+
+test('la derivación nativa da la misma llave que la de forge', () => {
+    for (const hash of ['sha1', 'sha256', 'sha384', 'sha512']) {
+        for (const clave of ['', 'Clave#2026', 'contraseña']) {
+            const args = [clave, 'sal\xff\x00', 50, 32];
+            assert.equal(forge.pkcs5.pbkdf2(...args, forge.md[hash].create()),
+                pbkdf2DeForge(...args, forge.md[hash].create()), `${hash} ${clave}`);
+        }
+    }
+});
+
+test('un archivo lleno de certificados no obliga a comprobarlos todos', () => {
+    let comprobaciones = 0;
+    const contada = { ca: true, get publicKey() { comprobaciones++; return x509(entidad).publicKey; } };
+    const falsa = certificado({ nombre: 'Falsa', ruc: RUC, emisor: certificado({ nombre: 'Otra', ca: true }) });
+    const par = llaves();
+    const relleno = Array.from({ length: 60 }, () => certificado({ nombre: 'Otra', ca: true, par }));
+    assert.match(validarP12(p12(falsa, falsa, ...relleno), 'x', RUC, [contada]).mensaje, /entidad autorizada/);
+    assert.ok(comprobaciones <= 6, `${comprobaciones} comprobaciones`);
+});
+
+test('el tope sigue frenando un archivo con demasiadas repeticiones', () => {
+    const der = forge.asn1.fromDer(p12(buena, buena).toString('binary'));
+    const sha512 = forge.asn1.oidToDer(forge.pki.oids.sha512).getBytes();
+    for (const [repeticiones, hash] of [[600000, null], [130000, sha512]]) {
+        const mac = der.value[2];
+        mac.value[2].value = forge.asn1.integerToDer(repeticiones).getBytes();
+        if (hash) mac.value[0].value[0].value[0].value = hash;
+        const archivo = Buffer.from(forge.asn1.toDer(der).getBytes(), 'binary');
+        assert.match(validar(archivo).mensaje, /fuera de lo normal/, String(repeticiones));
+    }
 });
 
 test('la lista real: todas son autoridades, sin repetidas y sin personas', () => {
