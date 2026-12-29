@@ -1,6 +1,8 @@
 //services/signer.js
 const { SignedXml } = require('xml-crypto');
 const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const forge = require('node-forge');
 
 // ── Tope de iteraciones al abrir un .p12 ─────────────────────────────────────
@@ -79,6 +81,34 @@ function _seleccionarLlaveDeFirma(p12, localKeyIdCert) {
         if (matchById) return matchById.key;
     }
     return keyBags[keyBags.length - 1].key;
+}
+
+// ── Quién emitió la firma ────────────────────────────────────────────────────
+// El RUC va escrito en el certificado, así que cualquiera puede fabricarse un .p12
+// con el RUC de otro. Solo vale si lo emitió una entidad acreditada en Ecuador.
+// Se confía en cada autoridad de la lista, sin exigir la cadena hasta la raíz: dos
+// entidades firman con raíces que FirmaEC no publica.
+const ENTIDADES = fs.readFileSync(path.join(__dirname, '../certs/entidades-ecuador.pem'), 'utf8')
+    .match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g)
+    .map(pem => new crypto.X509Certificate(pem));
+
+const _firmadoPor = (cert, autoridades) => autoridades.some(a => a.ca && cert.verify(a.publicKey));
+const _aX509 = cert => new crypto.X509Certificate(
+    Buffer.from(forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes(), 'binary'));
+
+// Directo por una entidad de la lista, o por una autoridad nueva de esa entidad que
+// venga dentro del .p12 (las entidades renuevan sus autoridades cada cierto tiempo).
+function _emitidoPorEntidad(cert, p12, entidades) {
+    const x509 = _aX509(cert);
+    if (_firmadoPor(x509, entidades)) return true;
+    const bags = p12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] || [];
+    const intermedias = bags.filter(b => b.cert && b.cert !== cert).map(b => _aX509(b.cert));
+    return _firmadoPor(x509, intermedias.filter(i => i.ca && _firmadoPor(i, entidades)));
+}
+
+// El certificado es público (va en cada factura): sin su llave no prueba nada.
+function _llaveEsDelCertificado(llave, cert) {
+    return !!llave && llave.n.equals(cert.publicKey.n) && llave.e.equals(cert.publicKey.e);
 }
 
 function signInvoiceXmlCustom(xml, p12) {
@@ -170,10 +200,21 @@ function signInvoiceXmlCustom(xml, p12) {
     return `<?xml version="1.0" encoding="UTF-8"?>\n${xmlSinHeader.replace(`</${tagRaiz}>`, `${signatureBlock}</${tagRaiz}>`)}`;
 }
 
-function validarP12(p12Buffer, password, rucEmisor) {
+// entidades: solo lo cambian las pruebas
+function validarP12(p12Buffer, password, rucEmisor, entidades = ENTIDADES) {
     try {
         const p12 = leerP12(p12Buffer, password);
-        const { cert } = _seleccionarCertDeFirma(p12);
+        const { cert, localKeyId } = _seleccionarCertDeFirma(p12);
+
+        if (!_llaveEsDelCertificado(_seleccionarLlaveDeFirma(p12, localKeyId), cert)) {
+            return { ok: false, mensaje: "La llave de la firma no corresponde a su certificado. Descárgala de nuevo de tu proveedor de firma." };
+        }
+        if (!_emitidoPorEntidad(cert, p12, entidades)) {
+            // Solo el emisor, sin datos de la persona: si es una entidad real que falta en la lista, se agrega
+            const emisor = cert.issuer.attributes.filter(a => ['O', 'CN'].includes(a.shortName)).map(a => a.value).join(' / ');
+            console.warn('[Signer] Firma rechazada, emisor no reconocido:', JSON.stringify(emisor).slice(0, 200));
+            return { ok: false, mensaje: "Esta firma no fue emitida por una entidad autorizada en Ecuador. Si la compraste a un proveedor autorizado, escríbenos a soporte@kipu.ec." };
+        }
 
         let rucDetectado = '';
         const OIDS_RUC = [
