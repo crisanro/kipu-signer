@@ -89,6 +89,23 @@ test('una firma normal no sirve para emitir otras', () => {
     assert.match(validar(p12(falsa, falsa, buena)).mensaje, /entidad autorizada/);
 });
 
+test('abre la firma cuando la contraseña lleva ñ o tildes', () => {
+    const crear = (clave, algorithm) => Buffer.from(forge.asn1.toDer(forge.pkcs12.toPkcs12Asn1(
+        buena.par.privada, [buena.cert], clave, { algorithm })).getBytes(), 'binary');
+    const enUtf8 = clave => {   // como OpenSSL y Java
+        const pbkdf2 = forge.pkcs5.pbkdf2;
+        forge.pkcs5.pbkdf2 = (c, ...resto) => pbkdf2(forge.util.encodeUtf8(c), ...resto);
+        try { return crear(clave, 'aes256'); } finally { forge.pkcs5.pbkdf2 = pbkdf2; }
+    };
+    const entidades = [x509(entidad)];
+    for (const clave of ['contraseña', 'Camión2026', 'a€b']) {
+        for (const archivo of [enUtf8(clave), crear(clave, 'aes256'), crear(clave, '3des')]) {
+            assert.equal(validarP12(archivo, clave, RUC, entidades).ok, true, clave);
+            assert.match(validarP12(archivo, clave + 'ñ', RUC, entidades).mensaje, /contraseña incorrecta/);
+        }
+    }
+});
+
 // ── Archivos hechos para ocupar el firmador ──────────────────────────────────
 test('acepta las firmas creadas con Java 8 u 11 (50.000 repeticiones)', () => {
     for (const algorithm of ['3des', 'aes256']) {

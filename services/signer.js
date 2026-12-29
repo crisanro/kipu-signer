@@ -37,20 +37,35 @@ const _pesoMac = args => (args[5] && args[5].digestLength > 32 ? 4 : 1);
 // forge le pasa el hash como objeto y eso lo obliga a derivar en JavaScript; con el
 // nombre usa el de Node: el mismo resultado, mucho más rápido.
 const _pbkdf2 = forge.pkcs5.pbkdf2;
+let claveEnUtf8 = false;           // solo mientras leerP12 abre un archivo
 const _pbkdf2Nativo = (clave, sal, iteraciones, largo, md) =>
-    _pbkdf2(clave, sal, iteraciones, largo, (md && md.algorithm) || md);
+    _pbkdf2(claveEnUtf8 ? forge.util.encodeUtf8(clave) : clave, sal, iteraciones, largo, (md && md.algorithm) || md);
 forge.pkcs12.generateKey        = _conTope(forge.pkcs12.generateKey, 3, _pesoMac);  // MAC
 forge.pki.pbe.generatePkcs12Key = _conTope(forge.pki.pbe.generatePkcs12Key, 3);  // cifrado PKCS#12
 forge.pkcs5.pbkdf2              = _conTope(_pbkdf2Nativo, 2);                    // cifrado PBES2
 
 // Abre el .p12 (sincrónico: nadie más usa el contador mientras tanto).
+// Con cifrado PBES2 la contraseña va en UTF-8 (así lo hacen OpenSSL y Java), pero
+// forge la usa sin convertir: con ñ o tildes decía "contraseña incorrecta". Si en
+// UTF-8 no abre, se prueba como antes, por los archivos hechos de esa otra forma.
+// Los dos intentos comparten el tope de iteraciones.
 function leerP12(p12Buffer, password) {
-    const p12Asn1 = forge.asn1.fromDer(p12Buffer.toString('binary'));
+    const abrir = enUtf8 => {
+        claveEnUtf8 = enUtf8;
+        return forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(p12Buffer.toString('binary')), false, password);
+    };
     iteracionesRestantes = MAX_ITERACIONES_P12;
     try {
-        return forge.pkcs12.pkcs12FromAsn1(p12Asn1, false, password);
+        if (!/[^\x00-\x7f]/.test(password || '')) return abrir(false);   // sin ñ ni tildes da igual
+        try {
+            return abrir(true);
+        } catch (e) {
+            if (e.code === 'P12_ITERACIONES') throw e;
+            return abrir(false);
+        }
     } finally {
         iteracionesRestantes = null;
+        claveEnUtf8 = false;
     }
 }
 
