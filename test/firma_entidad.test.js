@@ -91,12 +91,55 @@ test('cada rechazo dice el motivo en la consola, sin datos de la persona', t => 
     assert.deepEqual([r.motivo, r.entidad], ['el certificado no trae RUC', 'Entidad de prueba']);   // los guarda el backend
     const mala = validarP12(p12(buena, buena), 'ClaveMala1', RUC, [x509(entidad)]);
     assert.deepEqual([mala.motivo, mala.entidad], ['contraseña incorrecta', '']);
-    assert.match(validar(Buffer.from('esto no es una firma')).mensaje, /No pudimos abrir/);
+    assert.match(validar(Buffer.from('esto no es una firma')).mensaje, /no es una firma/);
     validar(p12(buena, buena), '0990012345001');
-    const motivos = [/no trae RUC.*Entidad de prueba.*2\.5\.4\.5/, /contraseña incorrecta/, /no se pudo abrir.*error/, /es de otro RUC/];
+    const motivos = [/no trae RUC.*Entidad de prueba.*2\.5\.4\.5/, /contraseña incorrecta/, /no es una firma \(otro tipo de archivo\).*inicio/, /es de otro RUC/];
     assert.equal(avisos.length, motivos.length);
     motivos.forEach((m, i) => assert.match(avisos[i], m));
     assert.doesNotMatch(avisos.join(), /Ana|1790012345|0990012345|ClaveMala1/);
+});
+
+// ── El archivo ───────────────────────────────────────────────────────────────
+test('abre la firma con bytes de más al final o guardada como texto', () => {
+    const { leerP12 } = require('../services/signer');
+    const bien = p12(buena, buena), b64 = bien.toString('base64');
+    const casos = {
+        'salto de línea': Buffer.concat([bien, Buffer.from('\r\n')]),
+        'ceros': Buffer.concat([bien, Buffer.alloc(500)]),
+        'base64': Buffer.from(b64),
+        'base64 en líneas, con BOM': Buffer.from('\ufeff' + b64.replace(/(.{64})/g, '$1\r\n')),
+        'PEM': Buffer.from(`-----BEGIN PKCS12-----\n${b64}\n-----END PKCS12-----\n`),
+    };
+    for (const [caso, archivo] of Object.entries(casos)) {
+        assert.equal(validar(archivo).datos?.ruc, RUC, caso);
+        assert.ok(leerP12(archivo, 'x'), caso);                                  // así se abre al firmar
+        assert.match(validarP12(archivo, 'otra', RUC, [x509(entidad)]).mensaje, /^Contraseña incorrecta/, caso);
+        assert.match(validar(archivo, '0990012345001').mensaje, /no coincide/, caso);
+    }
+});
+
+test('dice qué archivo es cuando no es una firma, sin culpar a la contraseña', () => {
+    const con = (hex, n = 6300) => Buffer.concat([Buffer.from(hex, 'hex'), Buffer.alloc(n, 65)]);
+    const casos = [
+        [con('504b030414'), 'no es una firma (zip)', /comprimido/],
+        [con('526172211a07'), 'no es una firma (rar)', /comprimido/],
+        [con('377abcaf271c'), 'no es una firma (7z)', /comprimido/],
+        [Buffer.from('%PDF-1.7'), 'no es una firma (pdf)', /no es una firma/],
+        [con('89504e470d0a1a0a'), 'no es una firma (imagen)', /no es una firma/],
+        [con('feedfeed00000002'), 'no es una firma (almacén de Java)', /no es una firma/],
+        [Buffer.from('<!DOCTYPE html><p>Error</p>'), 'no es una firma (otro tipo de archivo)', /no es una firma/],
+        [Buffer.alloc(0), 'no es una firma (vacío)', /no es una firma/],
+        [Buffer.from(x509(buena).raw), 'no es una firma (sin la llave)', /no es una firma/],
+        [Buffer.from(x509(buena).toString()), 'no es una firma (sin la llave)', /no es una firma/],
+        [p12(buena, buena).subarray(0, 1500), 'archivo incompleto', /incompleto/],
+    ];
+    for (const [archivo, motivo, mensaje] of casos) {
+        const r = validar(archivo);
+        assert.equal(r.ok, false, motivo);
+        assert.equal(r.motivo, motivo);
+        assert.match(r.mensaje, mensaje);
+        assert.doesNotMatch(r.mensaje, /contraseña/i);
+    }
 });
 
 test('rechaza una firma hecha por uno mismo', () => {
