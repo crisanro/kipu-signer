@@ -227,6 +227,48 @@ function signInvoiceXmlCustom(xml, p12) {
     return `<?xml version="1.0" encoding="UTF-8"?>\n${xmlSinHeader.replace(`</${tagRaiz}>`, `${signatureBlock}</${tagRaiz}>`)}`;
 }
 
+// ── RUC del certificado ──────────────────────────────────────────────────────
+// Formato anterior: cada entidad lo pone en una extensión propia (lista de FirmaEC).
+// Formato nuevo (ARCOTEL-2024-0176): en el sujeto, campo 2.5.4.97, como
+// "VATEC-1716151413001" o "TINEC-…"; el serialNumber lleva solo la cédula ("IDCEC-…").
+const OIDS_RUC = [
+    '1.3.6.1.4.1.37947.3.11',          // Banco Central
+    '1.3.6.1.4.1.37746.3.11',          // Security Data
+    '1.3.6.1.4.1.59382.3.11',          // Lazzate (Enext)
+    '1.3.6.1.4.1.18332.3.11',          // ANF AC
+    '1.3.6.1.4.1.37442.3.11',          // ANF AC
+    '1.3.6.1.4.1.56105.3.11',          // Alpha Technologies
+    '1.3.6.1.4.1.59198.3.11',          // ArgosData
+    '1.3.6.1.4.1.43745.1.3.11',        // Consejo de la Judicatura
+    '1.3.6.1.4.1.34380.3.11',          // CorpNewBest
+    '1.3.6.1.4.1.52643.3.11',          // Datil
+    '1.3.6.1.4.1.55519.1.1.1.5.2.4',   // Registro Civil
+    '1.3.6.1.4.1.57153.102.3.11',      // Eclipsoft
+    '1.3.6.1.4.1.61305.3.11',          // FirmaSegura
+    '1.3.6.1.4.1.47286.102.3.11',      // Uanataca
+];
+function _rucDelCertificado(cert) {
+    const sujeto = tipo => cert.subject.attributes.filter(a => a.type === tipo).map(a => a.value);
+    const lugares = [
+        ...OIDS_RUC.map(id => cert.getExtension({ id })?.value),
+        ...sujeto('2.5.4.97'),
+        ...sujeto('2.5.4.5'),   // serialNumber
+    ];
+    for (const valor of lugares) {
+        const ruc = String(valor ?? '').match(/\d{13}/);
+        if (ruc) return ruc[0];
+    }
+    return '';
+}
+
+// Cada rechazo queda en la consola con su motivo técnico, para poder ayudar al cliente.
+// Nunca la contraseña, el nombre, la cédula ni el RUC.
+function _rechazar(mensaje, motivo, detalle) {
+    console.warn(`[Signer] Firma rechazada, ${motivo}:`, JSON.stringify(detalle ?? '').slice(0, 300));
+    return { ok: false, mensaje };
+}
+const _emisorDe = cert => cert.issuer.attributes.filter(a => ['O', 'CN'].includes(a.shortName)).map(a => a.value).join(' / ');
+
 // entidades: solo lo cambian las pruebas
 function validarP12(p12Buffer, password, rucEmisor, entidades = ENTIDADES) {
     try {
@@ -234,44 +276,38 @@ function validarP12(p12Buffer, password, rucEmisor, entidades = ENTIDADES) {
         const { cert, localKeyId } = _seleccionarCertDeFirma(p12);
 
         if (!_llaveEsDelCertificado(_seleccionarLlaveDeFirma(p12, localKeyId), cert)) {
-            return { ok: false, mensaje: "La llave de la firma no corresponde a su certificado. Descárgala de nuevo de tu proveedor de firma." };
+            return _rechazar("La llave de la firma no corresponde a su certificado. Descárgala de nuevo de tu proveedor de firma.",
+                'la llave no es la del certificado', _emisorDe(cert));
         }
         if (!_emitidoPorEntidad(cert, p12, entidades)) {
-            // Solo el emisor, sin datos de la persona: si es una entidad real que falta en la lista, se agrega
-            const emisor = cert.issuer.attributes.filter(a => ['O', 'CN'].includes(a.shortName)).map(a => a.value).join(' / ');
-            console.warn('[Signer] Firma rechazada, emisor no reconocido:', JSON.stringify(emisor).slice(0, 200));
-            return { ok: false, mensaje: "Esta firma no fue emitida por una entidad autorizada en Ecuador. Si la compraste a un proveedor autorizado, escríbenos a soporte@kipu.ec." };
+            // Si es una entidad real que falta en la lista, se agrega
+            return _rechazar("Esta firma no fue emitida por una entidad autorizada en Ecuador. Si la compraste a un proveedor autorizado, escríbenos a soporte@kipu.ec.",
+                'emisor no reconocido', _emisorDe(cert));
         }
 
-        let rucDetectado = '';
-        const OIDS_RUC = [
-            '1.3.6.1.4.1.37947.3.11',  // Security Data
-            '1.3.6.1.4.1.37746.3.11',  // BCE / ANF
-            '1.3.6.1.4.1.59382.3.11',  // Lazzate ← este faltaba
-        ];
-        for (const oid of OIDS_RUC) {
-            const ext = cert.getExtension({ id: oid });
-            if (ext) {
-                const match = JSON.stringify(forge.asn1.fromDer(ext.value)).match(/\d{13}/);
-                if (match) { rucDetectado = match[0]; break; }
-            }
-        }
-
+        const rucDetectado = _rucDelCertificado(cert);
         if (!rucDetectado) {
-            const match = cert.subject.attributes.find(a => a.name === 'serialNumber' || a.shortName === 'SN')?.value.match(/\d{13}/);
-            rucDetectado = match ? match[0] : '';
+            // Los campos que trae (sin sus valores): si el RUC va en otro lugar, aquí se ve cuál es
+            return _rechazar("Tu firma electrónica no tiene el RUC, y sin él no sirve para facturar. Pide a tu proveedor de firma una que incluya tu RUC.",
+                'el certificado no trae RUC', { emisor: _emisorDe(cert), sujeto: cert.subject.attributes.map(a => a.type),
+                    extensiones: cert.extensions.map(e => e.id).filter(id => !id.startsWith('2.5.29.')) });
         }
-
-        if (!rucDetectado) return { ok: false, mensaje: "No se pudo extraer RUC." };
-        if (rucEmisor && rucDetectado !== rucEmisor) return { ok: false, mensaje: "RUC no coincide." };
+        if (rucEmisor && rucDetectado !== rucEmisor) {
+            return _rechazar("RUC no coincide.", 'es de otro RUC', _emisorDe(cert));
+        }
 
         return {
             ok: true,
             datos: { ruc: rucDetectado, vence: cert.validity.notAfter }
         };
     } catch (e) {
-        if (e.code === 'P12_ITERACIONES') return { ok: false, mensaje: e.message };
-        return { ok: false, mensaje: "P12 Inválido o contraseña incorrecta." };
+        if (e.code === 'P12_ITERACIONES') return _rechazar(e.message, 'demasiadas repeticiones');
+        if (/Invalid password/.test(e.message)) {
+            return _rechazar("Contraseña incorrecta. Escríbela igual que te la dio tu proveedor de firma, con sus mayúsculas y minúsculas, y vuelve a intentar.",
+                'contraseña incorrecta', { bytes: p12Buffer.length });
+        }
+        return _rechazar("No pudimos abrir la firma. Comprueba que sea el archivo .p12 que te dio tu proveedor y que la contraseña sea la correcta. Si sigue igual, escríbenos a soporte@kipu.ec.",
+            'no se pudo abrir', { error: e.message, bytes: p12Buffer.length });
     }
 }
 
