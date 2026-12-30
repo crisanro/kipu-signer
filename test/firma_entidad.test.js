@@ -54,6 +54,7 @@ test('acepta la firma emitida por una entidad de la lista', () => {
     assert.equal(r.ok, true, r.mensaje);
     assert.equal(r.datos.ruc, RUC);
     assert.equal(r.datos.vence.toISOString().slice(0, 10), '2040-01-01');
+    assert.equal(r.datos.entidad, 'Entidad de prueba');
 });
 
 test('sigue rechazando el RUC de otro y la contraseña incorrecta', () => {
@@ -85,8 +86,11 @@ test('cada rechazo dice el motivo en la consola, sin datos de la persona', t => 
     const avisos = [];
     t.mock.method(console, 'warn', (...a) => avisos.push(a.join(' ')));
     const sinRuc = certificado({ nombre: 'Ana Pérez', emisor: entidad, sujeto: [cedula] });
-    assert.match(validar(p12(sinRuc, sinRuc)).mensaje, /no tiene el RUC/);
-    validarP12(p12(buena, buena), 'ClaveMala1', RUC, [x509(entidad)]);
+    const r = validar(p12(sinRuc, sinRuc));
+    assert.match(r.mensaje, /no tiene el RUC/);
+    assert.deepEqual([r.motivo, r.entidad], ['el certificado no trae RUC', 'Entidad de prueba']);   // los guarda el backend
+    const mala = validarP12(p12(buena, buena), 'ClaveMala1', RUC, [x509(entidad)]);
+    assert.deepEqual([mala.motivo, mala.entidad], ['contraseña incorrecta', '']);
     assert.match(validar(Buffer.from('esto no es una firma')).mensaje, /No pudimos abrir/);
     validar(p12(buena, buena), '0990012345001');
     const motivos = [/no trae RUC.*Entidad de prueba.*2\.5\.4\.5/, /contraseña incorrecta/, /no se pudo abrir.*error/, /es de otro RUC/];
