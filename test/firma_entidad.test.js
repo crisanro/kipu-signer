@@ -20,7 +20,7 @@ function llaves() {
     return { privada, publica: forge.pki.setRsaPublicKey(privada.n, privada.e) };
 }
 
-function certificado({ nombre, ruc, ca = false, par = llaves(), emisor }) {
+function certificado({ nombre, ruc, ca = false, par = llaves(), emisor, sujeto: extra = [], extensiones = [] }) {
     const cert = forge.pki.createCertificate();
     cert.publicKey = par.publica;
     cert.serialNumber = '01';
@@ -28,11 +28,13 @@ function certificado({ nombre, ruc, ca = false, par = llaves(), emisor }) {
     cert.validity.notAfter = new Date('2040-01-01');
     const sujeto = [{ name: 'commonName', value: nombre }];
     if (ruc) sujeto.push({ name: 'serialNumber', value: ruc });
+    sujeto.push(...extra);
     cert.setSubject(sujeto);
     cert.setIssuer(emisor ? emisor.cert.subject.attributes : sujeto);
     cert.setExtensions([
         { name: 'basicConstraints', cA: ca },
         ca ? { name: 'keyUsage', keyCertSign: true } : { name: 'keyUsage', digitalSignature: true, nonRepudiation: true },
+        ...extensiones,
     ]);
     cert.sign(emisor ? emisor.par.privada : par.privada, forge.md.sha256.create());
     return { cert, par };
@@ -56,7 +58,41 @@ test('acepta la firma emitida por una entidad de la lista', () => {
 
 test('sigue rechazando el RUC de otro y la contraseña incorrecta', () => {
     assert.match(validar(p12(buena, buena), '0990012345001').mensaje, /no coincide/);
-    assert.match(validarP12(p12(buena, buena), 'otra', RUC, [x509(entidad)]).mensaje, /contraseña incorrecta/);
+    assert.match(validarP12(p12(buena, buena), 'otra', RUC, [x509(entidad)]).mensaje, /^Contraseña incorrecta/);
+});
+
+// ── Dónde va el RUC ──────────────────────────────────────────────────────────
+const cedula = { name: 'serialNumber', value: 'IDCEC-1790012345' };
+
+test('lee el RUC del formato nuevo de ARCOTEL (campo 2.5.4.97)', () => {
+    for (const prefijo of ['VATEC-', 'TINEC-']) {
+        const firma = certificado({ nombre: 'Persona', emisor: entidad,
+            sujeto: [cedula, { type: '2.5.4.97', value: prefijo + RUC }] });
+        assert.equal(validar(p12(firma, firma)).datos?.ruc, RUC, prefijo);
+        assert.match(validar(p12(firma, firma), '0990012345001').mensaje, /no coincide/);
+    }
+});
+
+test('lee el RUC de la extensión propia de cada entidad', () => {
+    for (const id of ['1.3.6.1.4.1.59382.3.11', '1.3.6.1.4.1.47286.102.3.11', '1.3.6.1.4.1.55519.1.1.1.5.2.4']) {
+        const value = forge.asn1.toDer(forge.asn1.create(forge.asn1.Class.UNIVERSAL, forge.asn1.Type.UTF8, false, RUC)).getBytes();
+        const firma = certificado({ nombre: 'Persona', emisor: entidad, sujeto: [cedula], extensiones: [{ id, value }] });
+        assert.equal(validar(p12(firma, firma)).datos?.ruc, RUC, id);
+    }
+});
+
+test('cada rechazo dice el motivo en la consola, sin datos de la persona', t => {
+    const avisos = [];
+    t.mock.method(console, 'warn', (...a) => avisos.push(a.join(' ')));
+    const sinRuc = certificado({ nombre: 'Ana Pérez', emisor: entidad, sujeto: [cedula] });
+    assert.match(validar(p12(sinRuc, sinRuc)).mensaje, /no tiene el RUC/);
+    validarP12(p12(buena, buena), 'ClaveMala1', RUC, [x509(entidad)]);
+    assert.match(validar(Buffer.from('esto no es una firma')).mensaje, /No pudimos abrir/);
+    validar(p12(buena, buena), '0990012345001');
+    const motivos = [/no trae RUC.*Entidad de prueba.*2\.5\.4\.5/, /contraseña incorrecta/, /no se pudo abrir.*error/, /es de otro RUC/];
+    assert.equal(avisos.length, motivos.length);
+    motivos.forEach((m, i) => assert.match(avisos[i], m));
+    assert.doesNotMatch(avisos.join(), /Ana|1790012345|0990012345|ClaveMala1/);
 });
 
 test('rechaza una firma hecha por uno mismo', () => {
@@ -101,7 +137,7 @@ test('abre la firma cuando la contraseña lleva ñ o tildes', () => {
     for (const clave of ['contraseña', 'Camión2026', 'a€b']) {
         for (const archivo of [enUtf8(clave), crear(clave, 'aes256'), crear(clave, '3des')]) {
             assert.equal(validarP12(archivo, clave, RUC, entidades).ok, true, clave);
-            assert.match(validarP12(archivo, clave + 'ñ', RUC, entidades).mensaje, /contraseña incorrecta/);
+            assert.match(validarP12(archivo, clave + 'ñ', RUC, entidades).mensaje, /^Contraseña incorrecta/);
         }
     }
 });

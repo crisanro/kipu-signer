@@ -139,6 +139,7 @@ app.post('/api/validar-p12', (req, res) => {
         const val = validarP12(buffer, password, ruc);
         res.json(val);
     } catch(e) {
+        console.error('[Signer] Error al validar una firma:', e.message);
         res.status(500).json({ ok: false, error: e.message });
     }
 });
