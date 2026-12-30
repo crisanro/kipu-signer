@@ -263,9 +263,10 @@ function _rucDelCertificado(cert) {
 
 // Cada rechazo queda en la consola con su motivo técnico, para poder ayudar al cliente.
 // Nunca la contraseña, el nombre, la cédula ni el RUC.
-function _rechazar(mensaje, motivo, detalle) {
+// motivo y entidad van también al backend, que los guarda para la página de Soporte.
+function _rechazar(mensaje, motivo, detalle, entidad = '') {
     console.warn(`[Signer] Firma rechazada, ${motivo}:`, JSON.stringify(detalle ?? '').slice(0, 300));
-    return { ok: false, mensaje };
+    return { ok: false, mensaje, motivo, entidad: entidad.slice(0, 200) };
 }
 const _emisorDe = cert => cert.issuer.attributes.filter(a => ['O', 'CN'].includes(a.shortName)).map(a => a.value).join(' / ');
 
@@ -277,12 +278,12 @@ function validarP12(p12Buffer, password, rucEmisor, entidades = ENTIDADES) {
 
         if (!_llaveEsDelCertificado(_seleccionarLlaveDeFirma(p12, localKeyId), cert)) {
             return _rechazar("La llave de la firma no corresponde a su certificado. Descárgala de nuevo de tu proveedor de firma.",
-                'la llave no es la del certificado', _emisorDe(cert));
+                'la llave no es la del certificado', _emisorDe(cert), _emisorDe(cert));
         }
         if (!_emitidoPorEntidad(cert, p12, entidades)) {
             // Si es una entidad real que falta en la lista, se agrega
             return _rechazar("Esta firma no fue emitida por una entidad autorizada en Ecuador. Si la compraste a un proveedor autorizado, escríbenos a soporte@kipu.ec.",
-                'emisor no reconocido', _emisorDe(cert));
+                'emisor no reconocido', _emisorDe(cert), _emisorDe(cert));
         }
 
         const rucDetectado = _rucDelCertificado(cert);
@@ -290,15 +291,15 @@ function validarP12(p12Buffer, password, rucEmisor, entidades = ENTIDADES) {
             // Los campos que trae (sin sus valores): si el RUC va en otro lugar, aquí se ve cuál es
             return _rechazar("Tu firma electrónica no tiene el RUC, y sin él no sirve para facturar. Pide a tu proveedor de firma una que incluya tu RUC.",
                 'el certificado no trae RUC', { emisor: _emisorDe(cert), sujeto: cert.subject.attributes.map(a => a.type),
-                    extensiones: cert.extensions.map(e => e.id).filter(id => !id.startsWith('2.5.29.')) });
+                    extensiones: cert.extensions.map(e => e.id).filter(id => !id.startsWith('2.5.29.')) }, _emisorDe(cert));
         }
         if (rucEmisor && rucDetectado !== rucEmisor) {
-            return _rechazar("RUC no coincide.", 'es de otro RUC', _emisorDe(cert));
+            return _rechazar("RUC no coincide.", 'es de otro RUC', _emisorDe(cert), _emisorDe(cert));
         }
 
         return {
             ok: true,
-            datos: { ruc: rucDetectado, vence: cert.validity.notAfter }
+            datos: { ruc: rucDetectado, vence: cert.validity.notAfter, entidad: _emisorDe(cert).slice(0, 200) }
         };
     } catch (e) {
         if (e.code === 'P12_ITERACIONES') return _rechazar(e.message, 'demasiadas repeticiones');

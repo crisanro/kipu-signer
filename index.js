@@ -8,6 +8,18 @@ const { generarPDFStream, streamToBuffer } = require('./services/ride');
 
 const app = express();
 
+// ─── Una línea por petición, como en la API (nunca el contenido) ─────────────
+app.use('/api', (req, res, next) => {
+    const inicio = process.hrtime.bigint();
+    const linea = estado => console.log(
+        `[${req.method}] ${ruta} ${estado} | ${(Number(process.hrtime.bigint() - inicio) / 1e6).toFixed(0)}ms`
+        + (res.locals.nota ? ` | ${res.locals.nota}` : ''));
+    const ruta = (req.baseUrl + req.path).slice(0, 100);
+    res.on('finish', () => linea(res.statusCode));
+    res.on('close', () => { if (!res.writableFinished) linea('cortada'); });
+    next();
+});
+
 // ─── Clave compartida con kipu-core1 (cabecera X-Signer-Key) ─────────────────
 // El firmador solo debe atender al backend: sin clave, cualquier contenedor de
 // la red interna podía pedirle firmas o PDFs. Se exige solo si SIGNER_API_KEY
@@ -137,6 +149,7 @@ app.post('/api/validar-p12', (req, res) => {
         const { p12Base64, password, ruc } = req.body;
         const buffer = Buffer.from(p12Base64, 'base64');
         const val = validarP12(buffer, password, ruc);
+        res.locals.nota = val.ok ? 'firma aceptada' : `firma rechazada: ${val.motivo}`;
         res.json(val);
     } catch(e) {
         console.error('[Signer] Error al validar una firma:', e.message);
