@@ -44,15 +44,53 @@ forge.pkcs12.generateKey        = _conTope(forge.pkcs12.generateKey, 3, _pesoMac
 forge.pki.pbe.generatePkcs12Key = _conTope(forge.pki.pbe.generatePkcs12Key, 3);  // cifrado PKCS#12
 forge.pkcs5.pbkdf2              = _conTope(_pbkdf2Nativo, 2);                    // cifrado PBES2
 
+// ── Qué archivo es, antes de probar la contraseña ────────────────────────────
+// Un .p12 empieza con 0x30. Si empieza con otra cosa, el cliente eligió otro archivo.
+const TIPOS_ARCHIVO = [
+    ['zip', /^PK/], ['rar', /^Rar!/], ['7z', /^7z\xbc\xaf/], ['pdf', /^%PDF/],
+    ['imagen', /^(\x89PNG|\xff\xd8\xff|GIF8)/], ['almacén de Java', /^(\xfe\xed\xfe\xed|\xce\xce\xce\xce)/],
+];
+function _errorDeArchivo(motivo, mensaje) {
+    return Object.assign(new Error(motivo), { code: 'P12_ARCHIVO', motivo, mensaje });
+}
+const _noEsFirma = tipo => _errorDeArchivo(`no es una firma (${tipo})`,
+    ['zip', 'rar', '7z'].includes(tipo)
+        ? "Ese archivo está comprimido. Ábrelo y sube el archivo .p12 que está dentro."
+        : "Ese archivo no es una firma electrónica. Descarga de nuevo el archivo .p12 desde la página de tu proveedor de firma y súbelo sin cambiarle el nombre.");
+
+// Devuelve el .p12 listo para abrir. Hay proveedores y correos que lo entregan como texto
+// (base64) o con bytes de más al final: Windows los abre igual, y aquí también.
+function _prepararP12(buffer) {
+    if (!buffer.length) throw _noEsFirma('vacío');
+    let binario = buffer.toString('latin1');
+    if (binario[0] !== '0') {
+        const tipo = TIPOS_ARCHIVO.find(([, inicio]) => inicio.test(binario));
+        if (tipo) throw _noEsFirma(tipo[0]);
+        const texto = binario.replace(/^\xef\xbb\xbf/, '').replace(/-----[A-Z0-9 #]+-----/g, '').replace(/\s+/g, '');
+        binario = /^[A-Za-z0-9+/]+=*$/.test(texto) ? Buffer.from(texto, 'base64').toString('latin1') : '';
+        if (binario[0] !== '0') throw _noEsFirma('otro tipo de archivo');
+    }
+    const lector = forge.util.createBuffer(binario);
+    try {
+        forge.asn1.fromDer(lector, { parseAllBytes: false });
+    } catch (e) {
+        if (!/^Too few bytes/.test(e.message)) throw e;
+        throw _errorDeArchivo('archivo incompleto',
+            "El archivo de tu firma está incompleto. Descárgalo de nuevo desde la página de tu proveedor de firma y vuelve a subirlo.");
+    }
+    return binario.slice(0, binario.length - lector.length());   // sin lo que sobra al final
+}
+
 // Abre el .p12 (sincrónico: nadie más usa el contador mientras tanto).
 // Con cifrado PBES2 la contraseña va en UTF-8 (así lo hacen OpenSSL y Java), pero
 // forge la usa sin convertir: con ñ o tildes decía "contraseña incorrecta". Si en
 // UTF-8 no abre, se prueba como antes, por los archivos hechos de esa otra forma.
 // Los dos intentos comparten el tope de iteraciones.
 function leerP12(p12Buffer, password) {
+    const der = _prepararP12(p12Buffer);
     const abrir = enUtf8 => {
         claveEnUtf8 = enUtf8;
-        return forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(p12Buffer.toString('binary')), false, password);
+        return forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(der), false, password);
     };
     iteracionesRestantes = MAX_ITERACIONES_P12;
     try {
@@ -302,13 +340,20 @@ function validarP12(p12Buffer, password, rucEmisor, entidades = ENTIDADES) {
             datos: { ruc: rucDetectado, vence: cert.validity.notAfter, entidad: _emisorDe(cert).slice(0, 200) }
         };
     } catch (e) {
+        // El inicio del archivo dice qué es; no trae datos de la persona
+        const archivo = { bytes: p12Buffer.length, inicio: p12Buffer.subarray(0, 8).toString('hex') };
+        if (e.code === 'P12_ARCHIVO') return _rechazar(e.mensaje, e.motivo, archivo);
+        if (/not an PKCS#12 PFX/.test(e.message)) {   // un .cer u otro archivo sin la llave
+            const { mensaje, motivo } = _noEsFirma('sin la llave');
+            return _rechazar(mensaje, motivo, archivo);
+        }
         if (e.code === 'P12_ITERACIONES') return _rechazar(e.message, 'demasiadas repeticiones');
         if (/Invalid password/.test(e.message)) {
             return _rechazar("Contraseña incorrecta. Escríbela igual que te la dio tu proveedor de firma, con sus mayúsculas y minúsculas, y vuelve a intentar.",
                 'contraseña incorrecta', { bytes: p12Buffer.length });
         }
         return _rechazar("No pudimos abrir la firma. Comprueba que sea el archivo .p12 que te dio tu proveedor y que la contraseña sea la correcta. Si sigue igual, escríbenos a soporte@kipu.ec.",
-            'no se pudo abrir', { error: e.message, bytes: p12Buffer.length });
+            'no se pudo abrir', { error: e.message, ...archivo });
     }
 }
 
