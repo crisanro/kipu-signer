@@ -7,7 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const forge = require('node-forge');
 const pbkdf2DeForge = forge.pkcs5.pbkdf2;   // antes de que signer.js lo cambie
-const { validarP12 } = require('../services/signer');
+const { SignedXml } = require('xml-crypto');
+const { validarP12, leerP12, signInvoiceXmlCustom } = require('../services/signer');
 
 const RUC = '1790012345001';
 const PEM = fs.readFileSync(path.join(__dirname, '../certs/entidades-ecuador.pem'), 'utf8')
@@ -60,6 +61,22 @@ test('acepta la firma emitida por una entidad de la lista', () => {
 test('sigue rechazando el RUC de otro y la contraseña incorrecta', () => {
     assert.match(validar(p12(buena, buena), '0990012345001').mensaje, /no coincide/);
     assert.match(validarP12(p12(buena, buena), 'otra', RUC, [x509(entidad)]).mensaje, /^Contraseña incorrecta/);
+});
+
+test('la llave que va en el XML es la del certificado y verifica la firma', () => {
+    const xml = signInvoiceXmlCustom('<factura id="comprobante" version="1.1.0"><a>1</a></factura>', leerP12(p12(buena, buena), 'x'));
+    const dato = campo => xml.match(new RegExp(`<${campo}>([^<]+)</${campo}>`))[1];
+    assert.equal(dato('Exponent'), 'AQAB');   // 65537
+    const deXml = crypto.createPublicKey({ format: 'jwk', key: {
+        kty: 'RSA', n: Buffer.from(dato('Modulus'), 'base64').toString('base64url'),
+        e: Buffer.from(dato('Exponent'), 'base64').toString('base64url'),
+    } });
+    assert.ok(deXml.equals(x509(buena).publicKey));
+
+    const firma = new SignedXml();
+    firma.keyInfoProvider = { getKey: () => deXml.export({ type: 'spki', format: 'pem' }), getKeyInfo: () => '' };
+    firma.loadSignature(xml.match(/<Signature[\s\S]+<\/Signature>/)[0]);
+    assert.ok(firma.checkSignature(xml), String(firma.validationErrors));
 });
 
 // ── Dónde va el RUC ──────────────────────────────────────────────────────────
