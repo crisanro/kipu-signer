@@ -7,7 +7,7 @@
 'use strict';
 const PDFDocument = require('pdfkit');
 const { PassThrough } = require('stream');
-const { toArray, DOCS_SUSTENTO, parsearCampoAdicional, ticketConAltoExacto } = require('../helpers');
+const { toArray, DOCS_SUSTENTO, ticketConAltoExacto, cabeEnHoja, conEspacio } = require('../helpers');
 
 const TITULO = 'G U Í A   D E   R E M I S I Ó N';
 
@@ -68,15 +68,6 @@ function _descripcion(item) {
 }
 
 // ── A4 ─────────────────────────────────────────────────────────────────────────
-const _fondo = (doc) => doc.page.height - doc.page.margins.bottom;
-
-// Si no caben `alto` puntos en lo que queda de la hoja, sigue en una nueva
-function _conEspacio(doc, y, alto) {
-    if (y + alto <= _fondo(doc)) return y;
-    doc.addPage();
-    return doc.page.margins.top;
-}
-
 async function _dibujarA4(doc, formato, p) {
     const A4 = formato.A4;
     const { info } = p;
@@ -106,7 +97,7 @@ async function _dibujarA4(doc, formato, p) {
         y = _tablaA4(doc, A4, toArray(d.detalles?.detalle), y) + 8;
     });
 
-    y = _infoAdicionalA4(doc, formato, p.infoAdc, y);
+    y = formato.dibujarInfoAdicional(doc, p.infoAdc, y + 15);     // 15: su título va encima del recuadro
     return formato.dibujarPieFinal(doc, y);
 }
 
@@ -124,7 +115,7 @@ function _recuadroA4(doc, A4, filas, y) {
     });
     const total = medidas.reduce((s, m) => s + m.alto, 0) + PAD * 2 - 2;
 
-    y = _conEspacio(doc, y, total);
+    y = conEspacio(doc, y, total);
     doc.strokeColor(A4.colorBorde).lineWidth(A4.bordeAncho)
         .rect(A4.margin, y, A4.pageWidth, total).stroke();
 
@@ -158,7 +149,7 @@ function _tablaA4(doc, A4, items, y) {
         y += A4.headerH;
     };
 
-    y = _conEspacio(doc, y, A4.headerH + 30);
+    y = conEspacio(doc, y, A4.headerH + 30);
     encabezado();
 
     items.forEach((item, i) => {
@@ -168,8 +159,8 @@ function _tablaA4(doc, A4, items, y) {
             [_descripcion(item),             cols.desc, 'left'],
         ];
         const alto = Math.max(16, ...celdas.map(([t, c]) => doc.heightOfString(t, { width: c.w }) + 6));
-        if (y + alto > _fondo(doc)) {
-            y = _conEspacio(doc, y, alto);
+        if (!cabeEnHoja(doc, y, alto)) {
+            y = conEspacio(doc, y, alto);
             encabezado();
         }
         doc.lineWidth(A4.bordeAncho).rect(X, y, A4.pageWidth, alto)
@@ -178,37 +169,6 @@ function _tablaA4(doc, A4, items, y) {
         celdas.forEach(([t, c, align]) => doc.text(t, c.x, y + 4, { width: c.w, align }));
         y += alto;
     });
-    return y;
-}
-
-// La información adicional la dibuja el formato (igual que en la factura); aquí solo
-// se reparte en hojas: un campo puede tener 300 caracteres y puede haber quince.
-function _infoAdicionalA4(doc, formato, campos, y) {
-    const TITULO_H = 15;                                 // el título va encima del recuadro
-    const altoCampo = (campo) => {
-        const { nombre, valor } = parsearCampoAdicional(campo);
-        doc.fontSize(formato.A4.fontMedium).font('Helvetica-Bold');
-        return Math.max(doc.heightOfString(String(nombre), { width: 88 }),
-                        doc.heightOfString(String(valor), { width: formato.A4.leftFooterW - 103 }),
-                        formato.A4.rowH);
-    };
-
-    let grupo = [], alto = 0;
-    const cerrarGrupo = () => {
-        if (grupo.length) y = formato.dibujarInfoAdicional(doc, grupo, y + TITULO_H);
-        grupo = []; alto = 0;
-    };
-    campos.forEach(campo => {
-        const h = altoCampo(campo);
-        if (y + TITULO_H + alto + h + 12 > _fondo(doc)) {
-            cerrarGrupo();
-            doc.addPage();
-            y = doc.page.margins.top;
-        }
-        grupo.push(campo);
-        alto += h;
-    });
-    cerrarGrupo();
     return y;
 }
 
