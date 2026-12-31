@@ -233,6 +233,18 @@ function altoDelLogo(doc, logo, anchoMax, altoMax) {
     }
 }
 
+// ── Salto de hoja (A4) ─────────────────────────────────────────────────────────
+// Retorna el Y donde se puede dibujar algo de `alto` puntos: el mismo si cabe en lo
+// que queda de la hoja; si no, el inicio de una hoja nueva. Hay que llamarla antes de
+// dibujar: un texto que se pasa del borde hace que pdfkit abra una hoja por cada texto.
+const cabeEnHoja = (doc, y, alto) => y + alto <= doc.page.height - doc.page.margins.bottom;
+
+function conEspacio(doc, y, alto) {
+    if (cabeEnHoja(doc, y, alto)) return y;
+    doc.addPage();
+    return doc.page.margins.top;
+}
+
 // ── Dibujo común de factura, liquidación, nota de crédito y nota de débito ─────
 // Cada comprobante pasa sus partes (título, su bloque info*, comprador o
 // proveedor, filas extra, cuerpo, totales y pagos) y esto las dibuja:
@@ -294,13 +306,10 @@ async function _renderA4(formato, p) {
     y = formato.dibujarDatosComprador(doc, { ...p.persona, direccion: p.direccionA4 || null }, p.extraFilas, y);
     y = p.cuerpo(doc, y);
 
-    const yPie   = y + 15;
-    const yIzq   = formato.dibujarInfoAdicional(doc, p.infoAdc, yPie);
-    const yPagos = p.pagos ? formato.dibujarFormasPago(doc, p.pagos, yIzq) : yIzq;
-    const yTotal = formato.dibujarTotales(doc, p.impuestos, p.resumen, p.labelTotal, yPie);
+    y = formato.dibujarPieColumnas(doc, p, y);
 
     // Pie final (en A4 solo el plan gratis lleva la marca de Kipu)
-    formato.dibujarPieFinal(doc, Math.max(yPie, yPagos || 0, yTotal || 0));
+    formato.dibujarPieFinal(doc, y);
 
     doc.end();
     return stream;
@@ -309,6 +318,8 @@ async function _renderA4(formato, p) {
 module.exports = {
     renderComprobante,
     ticketConAltoExacto,
+    cabeEnHoja,
+    conEspacio,
     logoDelEmisor,
     dibujarLogo,
     altoDelLogo,

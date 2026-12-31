@@ -94,3 +94,34 @@ for (const formato of ['a4', 't80', 't58']) {
         assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
     });
 }
+
+// Antes, lo que se pasaba del borde de la hoja abría una hoja por cada texto:
+// 40 productos salían en 78 hojas.
+const DETALLE = FACTURA.slice(FACTURA.indexOf('<detalle>'), FACTURA.indexOf('</detalle>') + '</detalle>'.length);
+const conProductos = (n, campos = 0) => FACTURA
+    .replace(DETALLE, DETALLE.repeat(n))
+    .replace('</factura>', campos ? `<infoAdicional>${
+        `<campoAdicional nombre="Nota">${'TEXTO LARGO '.repeat(25)}</campoAdicional>`.repeat(campos)}</infoAdicional></factura>` : '</factura>');
+
+async function hojas(xml, emisor = {}) {
+    const pdf = await streamToBuffer(await generarPDFStream(xml, emisor, 'AUTORIZADO', '26/11/2026 10:00:00', 'a4'));
+    return (pdf.toString('latin1').match(/\/Type \/Page\b/g) || []).length;
+}
+
+test('A4: la factura con muchos productos usa solo las hojas que necesita', async () => {
+    const medidas = {};
+    for (const n of [1, 18, 19, 20, 40, 100]) medidas[n] = await hojas(conProductos(n));
+    assert.deepEqual(medidas, { 1: 1, 18: 1, 19: 2, 20: 2, 40: 2, 100: 3 });
+});
+
+test('A4: quince campos adicionales largos se reparten en hojas, con y sin la marca de Kipu', async () => {
+    assert.equal(await hojas(conProductos(2, 15)), 3);
+    assert.equal(await hojas(conProductos(2, 15), { marca_kipu: true }), 3);
+});
+
+test('A4: la nota de débito con muchos motivos también salta de hoja', async () => {
+    const nd = FACTURA.replace(/infoFactura/g, 'infoNotaDebito').replace(/<(\/?)factura/g, '<$1notaDebito')
+        .replace(/<detalles>[\s\S]*<\/detalles>/,
+                 `<motivos>${'<motivo><razon>Interés</razon><valor>1.00</valor></motivo>'.repeat(60)}</motivos>`);
+    assert.equal(await hojas(nd), 2);
+});
