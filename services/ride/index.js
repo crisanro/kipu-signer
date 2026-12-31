@@ -27,6 +27,7 @@ const FORMATOS = {
 const { renderFactura }           = require('./comprobantes/factura');
 const { renderNotaCredito }       = require('./comprobantes/notaCredito');
 const { renderNotaDebito }        = require('./comprobantes/notaDebito');
+const { renderGuiaRemision }      = require('./comprobantes/guiaRemision');
 const { renderRetencion }         = require('./comprobantes/retencion');
 const { renderLiquidacionCompra } = require('./comprobantes/liquidacionCompra');
 
@@ -35,6 +36,7 @@ const RENDERS = {
     '03': renderLiquidacionCompra,
     '04': renderNotaCredito,
     '05': renderNotaDebito,
+    '06': renderGuiaRemision,
     '07': renderRetencion,
 };
 
