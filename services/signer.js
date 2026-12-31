@@ -176,6 +176,13 @@ function _llaveEsDelCertificado(llave, cert) {
     return !!llave && llave.n.equals(cert.publicKey.n) && llave.e.equals(cert.publicKey.e);
 }
 
+// Número de la llave en base64 (ds:CryptoBinary). Con cifras impares, Buffer.from
+// pierde la última: el exponente 65537 ("10001") salía como 4096.
+function _enteroBase64(n) {
+    const hex = n.toString(16);
+    return Buffer.from(hex.length % 2 ? '0' + hex : hex, 'hex').toString('base64');
+}
+
 function signInvoiceXmlCustom(xml, p12) {
     const { cert: certificate, localKeyId } = _seleccionarCertDeFirma(p12);
     const privateKey = _seleccionarLlaveDeFirma(p12, localKeyId);
@@ -238,8 +245,8 @@ function signInvoiceXmlCustom(xml, p12) {
     let signatureBlock = signatureBlockMatch[signatureBlockMatch.length - 1];
 
     const prefix = (signatureBlock.match(/<(\w+:)?Signature /) || [])[1] || '';
-    const modulus = Buffer.from(privateKey.n.toString(16), 'hex').toString('base64');
-    const exponent = Buffer.from(privateKey.e.toString(16), 'hex').toString('base64');
+    const modulus = _enteroBase64(privateKey.n);
+    const exponent = _enteroBase64(privateKey.e);
 
     const mainPem = forge.pki.certificateToPem(certificate).replace(/-----(BEGIN|END) CERTIFICATE-----/g, '').replace(/[\r\n]/g, '');
     const x509CertsXml = `<${prefix}X509Certificate>${mainPem}</${prefix}X509Certificate>`;
