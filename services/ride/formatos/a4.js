@@ -22,6 +22,8 @@ const {
     URL_MARCA,
     logoDelEmisor,
     dibujarLogo,
+    cabeEnHoja,
+    conEspacio,
 } = require('../helpers');
 
 // ── Dimensiones A4 ─────────────────────────────────────────────────────────────
@@ -356,29 +358,44 @@ function dibujarDatosComprador(doc, datos, extraFilas, currentY) {
 
 // ── TABLA DE ÍTEMS ─────────────────────────────────────────────────────────────
 // Dibuja la tabla de productos/servicios.
-// Es igual para factura, NC, ND y liquidación de compra.
+// Es igual para factura, NC y liquidación de compra.
+// Si no cabe en la hoja sigue en la siguiente, repitiendo el encabezado.
 // Retorna el Y donde termina la tabla.
 function dibujarItems(doc, detalles, currentY) {
     const { margin, pageWidth, headerH, colorGrisMedio, colorGrisClaro } = A4;
     const C = A4.cols;
 
     // Encabezado con fondo gris
-    doc.rect(margin, currentY, pageWidth, headerH)
-        .fillAndStroke(colorGrisMedio, colorGrisMedio);
-    doc.fillColor('black').font('Helvetica-Bold').fontSize(A4.fontNormal);
-    doc.text('Cód. Principal', C.cod.x,   currentY + 6, { width: C.cod.w });
-    doc.text('Cant',           C.cant.x,  currentY + 6, { width: C.cant.w,  align: 'center' });
-    doc.text('Descripción',    C.desc.x,  currentY + 6, { width: C.desc.w });
-    doc.text('P. Unitario',    C.pu.x,    currentY + 6, { width: C.pu.w,    align: 'right' });
-    doc.text('Descuento',      C.dsc.x,   currentY + 6, { width: C.dsc.w,   align: 'right' });
-    doc.text('Precio Total',   C.total.x, currentY + 6, { width: C.total.w, align: 'right' });
-    currentY += headerH;
+    const encabezado = () => {
+        doc.rect(margin, currentY, pageWidth, headerH)
+            .fillAndStroke(colorGrisMedio, colorGrisMedio);
+        doc.fillColor('black').font('Helvetica-Bold').fontSize(A4.fontNormal);
+        doc.text('Cód. Principal', C.cod.x,   currentY + 6, { width: C.cod.w });
+        doc.text('Cant',           C.cant.x,  currentY + 6, { width: C.cant.w,  align: 'center' });
+        doc.text('Descripción',    C.desc.x,  currentY + 6, { width: C.desc.w });
+        doc.text('P. Unitario',    C.pu.x,    currentY + 6, { width: C.pu.w,    align: 'right' });
+        doc.text('Descuento',      C.dsc.x,   currentY + 6, { width: C.dsc.w,   align: 'right' });
+        doc.text('Precio Total',   C.total.x, currentY + 6, { width: C.total.w, align: 'right' });
+        currentY += headerH;
+        doc.font('Helvetica').fontSize(A4.fontNormal);
+    };
+    const saltarSiNoCabe = (alto) => {
+        if (cabeEnHoja(doc, currentY, alto)) return;
+        currentY = conEspacio(doc, currentY, alto);
+        encabezado();
+    };
+    encabezado();
 
-    // Filas de ítems con altura dinámica según largo de descripción
-    doc.font('Helvetica').fontSize(A4.fontNormal);
+    // Filas de ítems con altura dinámica según la celda más larga
     toArray(detalles).forEach((item, i) => {
-        const descH = doc.heightOfString(item.descripcion || '', { width: C.desc.w });
-        const rowH  = Math.max(descH + 6, 16);
+        // Código — prefiere codigoPrincipal, fallback a codigoInterno
+        const cod    = item.codigoPrincipal || item.codigoInterno || '';
+        const codigo = cod !== 'S/C' ? cod : '';
+        const cant   = parseFloat(item.cantidad || 0).toFixed(4).replace(/\.?0+$/, '') || '0';
+        const rowH   = Math.max(16, ...[
+            [item.descripcion || '', C.desc.w], [codigo, C.cod.w], [cant, C.cant.w],
+        ].map(([texto, width]) => doc.heightOfString(texto, { width }) + 6));
+        saltarSiNoCabe(rowH);
 
         // Filas alternadas gris/blanco
         const fillColor = i % 2 === 0 ? colorGrisClaro : 'white';
@@ -387,14 +404,8 @@ function dibujarItems(doc, detalles, currentY) {
             .fillAndStroke(fillColor, A4.colorLineaTabla);
         doc.fillColor('black');
 
-        // Código — prefiere codigoPrincipal, fallback a codigoInterno
-        const codigo = item.codigoPrincipal || item.codigoInterno || '';
-        doc.text(codigo !== 'S/C' ? codigo : '', C.cod.x, currentY + 3, { width: C.cod.w });
-
-        doc.text(
-            parseFloat(item.cantidad || 0).toFixed(4).replace(/\.?0+$/, '') || '0',
-            C.cant.x, currentY + 3, { width: C.cant.w, align: 'center' }
-        );
+        doc.text(codigo, C.cod.x, currentY + 3, { width: C.cod.w });
+        doc.text(cant, C.cant.x, currentY + 3, { width: C.cant.w, align: 'center' });
         doc.text(item.descripcion || '', C.desc.x, currentY + 3, { width: C.desc.w });
         doc.text(fmtNum(item.precioUnitario, 4), C.pu.x,    currentY + 3, { width: C.pu.w,    align: 'right' });
         doc.text(fmtNum(item.descuento),         C.dsc.x,   currentY + 3, { width: C.dsc.w,   align: 'right' });
@@ -407,10 +418,14 @@ function dibujarItems(doc, detalles, currentY) {
             detsAdc.forEach(det => {
                 const nombre = det['@_nombre'] || det['@nombre'] || '';
                 const valor  = det['@_valor']  || det['@valor']  || '';
+                const texto  = `  ${nombre}: ${valor}`;
+                const width  = C.desc.w + C.pu.w + C.dsc.w + C.total.w;
+                const alto   = Math.max(10, doc.fontSize(6).heightOfString(texto, { width }) + 3);
+                saltarSiNoCabe(alto);
                 doc.fontSize(6).fillColor('#666666')
-                    .text(`  ${nombre}: ${valor}`, C.desc.x, currentY + 2, { width: C.desc.w + C.pu.w + C.dsc.w + C.total.w });
+                    .text(texto, C.desc.x, currentY + 2, { width });
                 doc.fillColor('black').fontSize(A4.fontNormal);
-                currentY += 10;
+                currentY += alto;
             });
             return; // ya sumamos currentY
         }
@@ -422,21 +437,43 @@ function dibujarItems(doc, detalles, currentY) {
 }
 
 // ── BLOQUE DE TOTALES ──────────────────────────────────────────────────────────
-// Dibuja el bloque de totales en la columna derecha del pie.
+// Filas del bloque de totales: [etiqueta, valor, destacada].
 // Siempre muestra todas las filas del desglose, incluso cuando el valor es $0.00.
 // Esto es requerido por normativa SRI.
+function _filasTotales(totalConImpuestos, resumen, labelTotal) {
+    const imp = calcularImpuestos(totalConImpuestos);
+    // Por tarifa — siempre 15%, 5% y 0%, más las otras que traiga
+    const tarifas = tarifasVisibles(imp);
+    return [
+        ...tarifas.map(t => [`SUBTOTAL ${t}%`, imp.porTarifa[t]?.base]),
+        ['SUBTOTAL IVA 0%',        imp.porTarifa['0']?.base],
+        ['SUBTOTAL NO OBJETO IVA', imp.noObjetoIVA],
+        ['SUBTOTAL EXENTO IVA',    imp.exentoIVA],
+        ['SUBTOTAL SIN IMPUESTOS', resumen.totalSinImpuestos],
+        ['DESCUENTO',              resumen.totalDescuento],
+        ['ICE',                    imp.totalICE],
+        ...tarifas.map(t => [`IVA ${t}%`, imp.porTarifa[t]?.valor]),
+        ['IRBPNR',                 imp.totalIRBPNR],
+        ['PROPINA',                resumen.propina],
+        [labelTotal,               resumen.importeTotal, true],
+        ...(resumen.importeTotalSinSubsidio ? [
+            ['VALOR TOTAL SIN SUBSIDIO', resumen.importeTotalSinSubsidio, true],
+            ['AHORRO POR SUBSIDIO',      resumen.ahorroSubsidio],
+        ] : []),
+    ];
+}
+
+// Dibuja el bloque de totales en la columna derecha del pie. Retorna el Y final.
 function dibujarTotales(doc, totalConImpuestos, resumen, labelTotal, currentY) {
     const { rightFtrX, rightFtrW, rowH, colorGrisOscuro } = A4;
-    const imp = calcularImpuestos(totalConImpuestos);
 
-    const drawRow = (label, val, y, opts = {}) => {
-        const { bold = false, highlight = false } = opts;
-        const bgColor = highlight ? colorGrisOscuro : 'white';
+    const drawRow = (label, val, y, destacada) => {
+        const bgColor = destacada ? colorGrisOscuro : 'white';
         _lineaTabla(doc);
         doc.rect(rightFtrX, y, rightFtrW, rowH).fillAndStroke(bgColor, A4.colorLineaTabla);
         doc.fillColor('black');
         const labelW = rightFtrW - 62;
-        doc.font(bold ? 'Helvetica-Bold' : 'Helvetica').fontSize(A4.fontNormal)
+        doc.font(destacada ? 'Helvetica-Bold' : 'Helvetica').fontSize(A4.fontNormal)
             .text(label, rightFtrX + 4, y + 4, { width: labelW });
         doc.text(fmtNum(val), rightFtrX + labelW + 2, y + 4, { width: 56, align: 'right' });
         doc.fillColor('black');
@@ -444,35 +481,10 @@ function dibujarTotales(doc, totalConImpuestos, resumen, labelTotal, currentY) {
 
     let ty = currentY;
 
-    // Subtotales por tarifa — siempre 15%, 5% y 0%, más las otras que traiga
-    const tarifas = tarifasVisibles(imp);
-    tarifas.forEach(t => {
-        drawRow(`SUBTOTAL ${t}%`,     imp.porTarifa[t]?.base || 0,     ty); ty += rowH;
-    });
-    drawRow('SUBTOTAL IVA 0%',        imp.porTarifa['0']?.base || 0,   ty); ty += rowH;
-    drawRow('SUBTOTAL NO OBJETO IVA', imp.noObjetoIVA || 0,            ty); ty += rowH;
-    drawRow('SUBTOTAL EXENTO IVA',    imp.exentoIVA   || 0,            ty); ty += rowH;
-    drawRow('SUBTOTAL SIN IMPUESTOS', resumen.totalSinImpuestos || 0,  ty); ty += rowH;
-    drawRow('DESCUENTO',              resumen.totalDescuento    || 0,  ty); ty += rowH;
-    drawRow('ICE',                    imp.totalICE              || 0,  ty); ty += rowH;
-
-    // IVA por tarifa — las mismas tarifas de arriba
-    tarifas.forEach(t => {
-        drawRow(`IVA ${t}%`,          imp.porTarifa[t]?.valor || 0,    ty); ty += rowH;
-    });
-    drawRow('IRBPNR',                 imp.totalIRBPNR || 0,            ty); ty += rowH;
-    drawRow('PROPINA',                resumen.propina  || 0,            ty); ty += rowH;
-
-    // Total siempre destacado
-    drawRow(labelTotal, resumen.importeTotal || 0, ty, { bold: true, highlight: true });
-    ty += rowH;
-
-    if (resumen.importeTotalSinSubsidio) {
-        drawRow('VALOR TOTAL SIN SUBSIDIO', resumen.importeTotalSinSubsidio, ty, { bold: true, highlight: true });
+    _filasTotales(totalConImpuestos, resumen, labelTotal).forEach(([label, val, destacada]) => {
+        drawRow(label, val || 0, ty, destacada);
         ty += rowH;
-        drawRow('AHORRO POR SUBSIDIO', resumen.ahorroSubsidio || 0, ty);
-        ty += rowH;
-    }
+    });
 
     return ty;
 }
@@ -481,29 +493,51 @@ function dibujarTotales(doc, totalConImpuestos, resumen, labelTotal, currentY) {
 // Dibuja la tabla de campos adicionales en la columna izquierda del pie.
 // Todos los campos se renderizan igual — sin filtrar ni tratar diferente ninguno.
 // Si el texto es largo, se ajusta (wrap) dentro del ancho disponible.
+// Si los campos no caben en la hoja, siguen en otra con su propio recuadro.
 // Retorna el Y donde termina el bloque.
+const INFO_ETIQUETA_W = 88;
+const INFO_VALOR_W    = A4.leftFooterW - INFO_ETIQUETA_W - 15;
+const TITULO_INFO_H   = 15;   // el título va encima del recuadro
+
 function dibujarInfoAdicional(doc, camposAdicionales, currentY) {
-    const { margin, leftFooterW, rowH } = A4;
+    let grupo = [], alto = 8;                            // 8 = padding top + bottom
+    _medirInfoAdicional(doc, camposAdicionales).forEach(campo => {
+        if (!cabeEnHoja(doc, currentY, alto + campo.alto)) {
+            if (grupo.length) _recuadroInfoAdicional(doc, grupo, currentY);
+            doc.addPage();
+            currentY = doc.page.margins.top + TITULO_INFO_H;
+            grupo = []; alto = 8;
+        }
+        grupo.push(campo);
+        alto += campo.alto;
+    });
+    return grupo.length ? _recuadroInfoAdicional(doc, grupo, currentY) : currentY;
+}
 
-    const campos = toArray(camposAdicionales).map(parsearCampoAdicional)
-        .filter(c => c.nombre);
+// Campos con el alto que ocupa cada uno (puede ser multi-línea)
+function _medirInfoAdicional(doc, camposAdicionales) {
+    doc.fontSize(A4.fontMedium).font('Helvetica-Bold');
+    return toArray(camposAdicionales).map(parsearCampoAdicional)
+        .filter(c => c.nombre)
+        .map(c => ({
+            ...c,
+            alto: Math.max(
+                doc.heightOfString(String(c.nombre), { width: INFO_ETIQUETA_W }),
+                doc.heightOfString(String(c.valor),  { width: INFO_VALOR_W }),
+                A4.rowH),
+        }));
+}
 
-    if (campos.length === 0) return currentY;
+function _recuadroInfoAdicional(doc, campos, currentY) {
+    const { margin, leftFooterW } = A4;
+    const labelW = INFO_ETIQUETA_W;
+    const valorW = INFO_VALOR_W;
 
     // Header
     doc.fontSize(A4.fontMedium).font('Helvetica-Bold')
         .text('Información Adicional', margin, currentY - 13);
 
-    // Calcular altura de cada campo (puede ser multi-línea)
-    const labelW   = 88;
-    const valorW   = leftFooterW - labelW - 15;
-    const medidas  = campos.map(campo => {
-        const hNombre = doc.heightOfString(String(campo.nombre), { width: labelW });
-        const hValor  = doc.heightOfString(String(campo.valor),  { width: valorW });
-        return Math.max(hNombre, hValor, rowH);
-    });
-
-    const totalH = medidas.reduce((s, h) => s + h, 0) + 8; // padding top + bottom
+    const totalH = campos.reduce((s, c) => s + c.alto, 0) + 8; // padding top + bottom
 
     // Recuadro
     _borde(doc);
@@ -511,12 +545,12 @@ function dibujarInfoAdicional(doc, camposAdicionales, currentY) {
 
     // Campos
     let innerY = currentY + 4;
-    campos.forEach((campo, i) => {
+    campos.forEach(campo => {
         doc.fontSize(A4.fontNormal).font('Helvetica-Bold')
             .text(String(campo.nombre), margin + 5, innerY, { width: labelW });
         doc.font('Helvetica')
             .text(String(campo.valor), margin + labelW + 10, innerY, { width: valorW });
-        innerY += medidas[i];
+        innerY += campo.alto;
     });
 
     return currentY + totalH + 4;
@@ -530,6 +564,7 @@ function dibujarFormasPago(doc, pagosArr, currentY) {
     const { margin, leftFooterW, rowH, headerH, colorGrisMedio } = A4;
     const pagos = toArray(pagosArr);
     if (pagos.length === 0) return currentY;
+    currentY = conEspacio(doc, currentY, _altoFormasPago(pagos));
 
     doc.fontSize(A4.fontMedium).font('Helvetica-Bold')
         .text('Forma de Pago', margin, currentY + 4);
@@ -555,6 +590,34 @@ function dibujarFormasPago(doc, pagosArr, currentY) {
     });
 
     return currentY + 4;
+}
+
+const _altoFormasPago = (pagos) => pagos.length ? 16 + A4.headerH + pagos.length * A4.rowH + 4 : 0;
+
+// ── PIE A DOS COLUMNAS ─────────────────────────────────────────────────────────
+// Izquierda: información adicional y formas de pago. Derecha: totales. Va entero en la
+// hoja donde caiga: si no cabe en lo que queda, pasa completo a la siguiente. Solo si la
+// izquierda es más larga que una hoja se reparte en varias.
+// Retorna el Y donde termina.
+function dibujarPieColumnas(doc, p, currentY) {
+    const altoInfo = _medirInfoAdicional(doc, p.infoAdc).reduce((s, c) => s + c.alto, 0);
+    const altoIzq  = (altoInfo ? altoInfo + 12 : 0) + _altoFormasPago(toArray(p.pagos));
+    const altoDer  = _filasTotales(p.impuestos, p.resumen, p.labelTotal).length * A4.rowH;
+
+    let yPie = currentY + 15;
+    if (!cabeEnHoja(doc, yPie, Math.max(altoIzq, altoDer))) {
+        doc.addPage();
+        yPie = doc.page.margins.top + TITULO_INFO_H;
+    }
+    const izquierda = () => {
+        const y = dibujarInfoAdicional(doc, p.infoAdc, yPie);
+        return p.pagos ? dibujarFormasPago(doc, p.pagos, y) : y;
+    };
+    const derecha = () => dibujarTotales(doc, p.impuestos, p.resumen, p.labelTotal, yPie);
+
+    if (cabeEnHoja(doc, yPie, altoIzq)) return Math.max(yPie, izquierda(), derecha());
+    derecha();               // antes de que la izquierda cambie de hoja
+    return izquierda();
 }
 
 // ── HELPER PRIVADO — label + valor en dos líneas ───────────────────────────────
@@ -589,5 +652,6 @@ module.exports = {
     dibujarTotales,
     dibujarInfoAdicional,
     dibujarFormasPago,
+    dibujarPieColumnas,
     dibujarPieFinal,
 };

@@ -1,6 +1,6 @@
 // services/ride/comprobantes/notaDebito.js
 'use strict';
-const { toArray, DOCS_SUSTENTO, renderComprobante } = require('../helpers');
+const { toArray, DOCS_SUSTENTO, renderComprobante, conEspacio } = require('../helpers');
 
 async function renderNotaDebito(comprobante, emisor, estadoFactura, fechaAuth, formato) {
     const info       = comprobante.infoNotaDebito;
@@ -63,9 +63,11 @@ function _dibujarMotivos(doc, motivos, yActual, formato) {
     motivos.forEach(m => {
         const razon = m.razon || '';
         const valor = parseFloat(m.valor || 0).toFixed(2);
+        const alto  = Math.max(rowH, doc.fontSize(fontSize).heightOfString(razon, { width: ancho * 0.7 }) + 1);
+        if (!isTermico) y = conEspacio(doc, y, alto);
         doc.fontSize(fontSize).text(razon, x, y, { width: ancho * 0.7 });
         doc.text(`$${valor}`, x + ancho * 0.7, y, { width: ancho * 0.3, align: 'right' });
-        y += rowH;
+        y += alto;
     });
 
     return y + (isTermico ? 4 : 10);
